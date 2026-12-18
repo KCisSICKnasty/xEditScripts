@@ -6,7 +6,43 @@ var
   errs: integer;
   warns: integer;
   recs: integer;
+  newRecs: integer;
   curIsEsl: boolean;
+
+procedure CheckActorEffects(e: IInterface);
+var
+  effects, item, target: IInterface;
+  k: integer;
+  raw: string;
+begin
+  effects := ElementByPath(e, 'Actor Effects');
+  if not Assigned(effects) then Exit;
+  for k := 0 to ElementCount(effects) - 1 do begin
+    item := ElementByIndex(effects, k);
+    raw := GetEditValue(item);
+    target := LinksTo(item);
+    if (raw = '') or (Pos('00000000', raw) = 1) or (not Assigned(target)) then begin
+      sl.Add(Name(e) + ' unresolved SPLO entry[' + IntToStr(k) + ']: ' + raw);
+      Inc(warns);
+    end;
+  end;
+end;
+
+procedure CheckMasters(f: IInterface);
+var
+  i, mCount: integer;
+  mName: string;
+begin
+  mCount := MasterCount(f);
+  sl.Add('MASTERS|' + GetFileName(f) + '|' + IntToStr(mCount));
+  for i := 0 to mCount - 1 do begin
+    mName := GetFileName(MasterByIndex(f, i));
+    if not Assigned(FileByName(mName)) then begin
+      sl.Add('MISSING_MASTER|' + GetFileName(f) + '|' + mName);
+      Inc(errs);
+    end;
+  end;
+end;
 
 procedure Process(e: IInterface);
 var
@@ -19,14 +55,19 @@ begin
     sl.Add(Name(e) + ' -> ' + s);
     Inc(errs);
   end;
-  if curIsEsl and IsMaster(e) then begin
-    fid := GetLocalFormID(e) and $FFFFFF;
-    if (fid >= $800) and (fid <= $FFF) then
-    else if fid <> 0 then begin
-      sl.Add(Name(e) + ' FormID out of ESL range: ' + IntToHex(fid, 8));
-      Inc(warns);
+  if IsMaster(e) then begin
+    Inc(newRecs);
+    if curIsEsl then begin
+      fid := GetLocalFormID(e) and $FFFFFF;
+      if (fid >= $800) and (fid <= $FFF) then
+      else if fid <> 0 then begin
+        sl.Add(Name(e) + ' FormID out of ESL range: ' + IntToHex(fid, 8));
+        Inc(warns);
+      end;
     end;
   end;
+  if Signature(e) = 'NPC_' then
+    CheckActorEffects(e);
 end;
 
 function Wanted(fn: string): boolean;
@@ -72,11 +113,18 @@ begin
       flags := GetElementNativeValues(hdr, 'Record Header\Record Flags');
     curIsEsl := (flags and $200) <> 0;
     isEsm := (flags and $1) <> 0;
+    newRecs := 0;
     sl.Add('PLUGIN|' + GetFileName(f) + '|ESM|' + BoolToStr(isEsm, True) + '|ESL|' + BoolToStr(curIsEsl, True) + '|RECORDS|' + IntToStr(RecordCount(f)));
+    CheckMasters(f);
     for j := 0 to RecordCount(f) - 1 do begin
       r := RecordByIndex(f, j);
       Process(r);
     end;
+    if curIsEsl and (newRecs > 2048) then begin
+      sl.Add('ESL_CAP_EXCEEDED|' + GetFileName(f) + '|' + IntToStr(newRecs));
+      Inc(warns);
+    end;
+    sl.Add('NEW_RECS|' + GetFileName(f) + '|' + IntToStr(newRecs));
   end;
   Result := 0;
 end;
